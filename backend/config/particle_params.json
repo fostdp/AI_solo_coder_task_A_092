@@ -1,0 +1,31 @@
+{
+  "moisture": {
+    "optimal_content": 0.12,
+    "excess_decay_rate": 8.0,
+    "plasticizing_coefficient": 2.5,
+    "min_correction_factor": 0.1,
+    "min_moisture": 0.05,
+    "max_moisture": 0.4
+  },
+  "particle_breakage": {
+    "weibull_scale": 500.0,
+    "weibull_shape": 2.0,
+    "hardness_scale_factor": 1.0,
+    "initial_particle_count": 1000,
+    "fragments_per_breakage": {
+      "min": 2,
+      "max": 6
+    },
+    "fragment_size_ratio": {
+      "min": 0.2,
+      "max": 0.5
+    },
+    "normal_std_factor": 0.2
+  },
+  "efficiency": {
+    "bond_work_index": 12.5,
+    "work_index_factor": 10.0,
+    "mass_density": 0.001,
+    "fine_particle_threshold": 2.0
+  }
+}

@@ -70,11 +70,15 @@ impl Default for SimulationParams {
 pub struct EfficiencyMetrics {
     pub timestamp: DateTime<Utc>,
     pub device_id: String,
-    pub crushing_efficiency: f64,
-    pub energy_consumption: f64,
+    pub theoretical_energy: f64,
+    pub actual_energy: f64,
+    pub efficiency: f64,
+    pub reduction_ratio: f64,
+    pub average_particle_size: f64,
     pub throughput: f64,
-    pub particle_size_reduction_ratio: f64,
-    pub cumulative_impacts: u32,
+    pub specific_energy: f64,
+    pub cumulative_impact_energy: f64,
+    pub total_impacts: u64,
 }
 
 impl EfficiencyMetrics {
@@ -82,11 +86,15 @@ impl EfficiencyMetrics {
         Self {
             timestamp: Utc::now(),
             device_id,
-            crushing_efficiency: 0.0,
-            energy_consumption: 0.0,
+            theoretical_energy: 0.0,
+            actual_energy: 0.0,
+            efficiency: 0.0,
+            reduction_ratio: 0.0,
+            average_particle_size: 5.0,
             throughput: 0.0,
-            particle_size_reduction_ratio: 0.0,
-            cumulative_impacts: 0,
+            specific_energy: 0.0,
+            cumulative_impact_energy: 0.0,
+            total_impacts: 0,
         }
     }
 }

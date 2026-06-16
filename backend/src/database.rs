@@ -273,7 +273,9 @@ impl ClickHouseClient {
         let query = format!(
             "ALTER TABLE simulation_params UPDATE \
             cam_radius = {}, cam_eccentricity = {}, pestle_mass = {}, \
-            pestle_length = {}, grain_initial_size = {}, grain_hardness = {}, updated_at = now64() \
+            pestle_length = {}, grain_initial_size = {}, grain_hardness = {}, \
+            moisture_content = {}, buffer_spring_stiffness = {}, buffer_spring_preload = {}, buffer_spring_max_compression = {}, \
+            updated_at = now64() \
             WHERE device_id = '{}'",
             params.cam_radius,
             params.cam_eccentricity,
@@ -281,6 +283,10 @@ impl ClickHouseClient {
             params.pestle_length,
             params.grain_initial_size,
             params.grain_hardness,
+            params.moisture_content,
+            params.buffer_spring_stiffness,
+            params.buffer_spring_preload,
+            params.buffer_spring_max_compression,
             params.device_id
         );
 
@@ -300,14 +306,18 @@ impl ClickHouseClient {
         let existing = self.get_simulation_params(&params.device_id).await?;
         if existing.is_none() {
             let insert_query = format!(
-                "INSERT INTO simulation_params (device_id, cam_radius, cam_eccentricity, pestle_mass, pestle_length, grain_initial_size, grain_hardness, updated_at) VALUES ('{}', {}, {}, {}, {}, {}, {}, now64())",
+                "INSERT INTO simulation_params (device_id, cam_radius, cam_eccentricity, pestle_mass, pestle_length, grain_initial_size, grain_hardness, moisture_content, buffer_spring_stiffness, buffer_spring_preload, buffer_spring_max_compression, updated_at) VALUES ('{}', {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, now64())",
                 params.device_id,
                 params.cam_radius,
                 params.cam_eccentricity,
                 params.pestle_mass,
                 params.pestle_length,
                 params.grain_initial_size,
-                params.grain_hardness
+                params.grain_hardness,
+                params.moisture_content,
+                params.buffer_spring_stiffness,
+                params.buffer_spring_preload,
+                params.buffer_spring_max_compression
             );
 
             self.client
@@ -370,6 +380,7 @@ struct ClickHouseSensorRow {
     grain_particle_size: f64,
     temperature: f64,
     vibration: f64,
+    moisture_content: f64,
 }
 
 impl ClickHouseSensorRow {
@@ -383,6 +394,7 @@ impl ClickHouseSensorRow {
             grain_particle_size: reading.grain_particle_size,
             temperature: reading.temperature,
             vibration: reading.vibration,
+            moisture_content: reading.moisture_content,
         }
     }
 
@@ -396,6 +408,7 @@ impl ClickHouseSensorRow {
             grain_particle_size: self.grain_particle_size,
             temperature: self.temperature,
             vibration: self.vibration,
+            moisture_content: self.moisture_content,
         }
     }
 }
@@ -404,11 +417,15 @@ impl ClickHouseSensorRow {
 struct ClickHouseEfficiencyRow {
     timestamp: DateTime<Utc>,
     device_id: String,
-    crushing_efficiency: f64,
-    energy_consumption: f64,
+    theoretical_energy: f64,
+    actual_energy: f64,
+    efficiency: f64,
+    reduction_ratio: f64,
+    average_particle_size: f64,
     throughput: f64,
-    particle_size_reduction_ratio: f64,
-    cumulative_impacts: u32,
+    specific_energy: f64,
+    cumulative_impact_energy: f64,
+    total_impacts: u64,
 }
 
 impl ClickHouseEfficiencyRow {
@@ -416,11 +433,15 @@ impl ClickHouseEfficiencyRow {
         Self {
             timestamp: metrics.timestamp,
             device_id: metrics.device_id.clone(),
-            crushing_efficiency: metrics.crushing_efficiency,
-            energy_consumption: metrics.energy_consumption,
+            theoretical_energy: metrics.theoretical_energy,
+            actual_energy: metrics.actual_energy,
+            efficiency: metrics.efficiency,
+            reduction_ratio: metrics.reduction_ratio,
+            average_particle_size: metrics.average_particle_size,
             throughput: metrics.throughput,
-            particle_size_reduction_ratio: metrics.particle_size_reduction_ratio,
-            cumulative_impacts: metrics.cumulative_impacts,
+            specific_energy: metrics.specific_energy,
+            cumulative_impact_energy: metrics.cumulative_impact_energy,
+            total_impacts: metrics.total_impacts,
         }
     }
 
@@ -428,11 +449,15 @@ impl ClickHouseEfficiencyRow {
         EfficiencyMetrics {
             timestamp: self.timestamp,
             device_id: self.device_id,
-            crushing_efficiency: self.crushing_efficiency,
-            energy_consumption: self.energy_consumption,
+            theoretical_energy: self.theoretical_energy,
+            actual_energy: self.actual_energy,
+            efficiency: self.efficiency,
+            reduction_ratio: self.reduction_ratio,
+            average_particle_size: self.average_particle_size,
             throughput: self.throughput,
-            particle_size_reduction_ratio: self.particle_size_reduction_ratio,
-            cumulative_impacts: self.cumulative_impacts,
+            specific_energy: self.specific_energy,
+            cumulative_impact_energy: self.cumulative_impact_energy,
+            total_impacts: self.total_impacts,
         }
     }
 }
@@ -496,6 +521,10 @@ struct ClickHouseParamsRow {
     pestle_length: f64,
     grain_initial_size: f64,
     grain_hardness: f64,
+    moisture_content: f64,
+    buffer_spring_stiffness: f64,
+    buffer_spring_preload: f64,
+    buffer_spring_max_compression: f64,
     updated_at: DateTime<Utc>,
 }
 
@@ -509,6 +538,10 @@ impl ClickHouseParamsRow {
             pestle_length: self.pestle_length,
             grain_initial_size: self.grain_initial_size,
             grain_hardness: self.grain_hardness,
+            moisture_content: self.moisture_content,
+            buffer_spring_stiffness: self.buffer_spring_stiffness,
+            buffer_spring_preload: self.buffer_spring_preload,
+            buffer_spring_max_compression: self.buffer_spring_max_compression,
             updated_at: self.updated_at,
         }
     }

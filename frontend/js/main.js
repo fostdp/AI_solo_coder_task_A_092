@@ -1,322 +1,300 @@
-class WatermillApp {
-    constructor() {
-        this.simulator = null;
-        this.particles = null;
-        this.charts = null;
-        this.shockwave = null;
+const API_BASE_URL = 'http://localhost:8080';
+const USE_API = false;
 
-        this.currentDevice = 'mill-001';
-        this.wheelSpeed = 25;
-        this.pestleMass = 25;
-        this.grainHardness = 0.8;
-        this.initialParticleSize = 5.0;
-        this.currentParticleSize = 5.0;
-        this.currentEfficiency = 0;
-        this.impactCount = 0;
-        this.isPlaying = true;
-        this.showParticles = true;
+let simulator;
+let efficiencyPanel;
 
-        this.apiBaseUrl = 'http://localhost:8080/api';
-        this.useApi = false;
+document.addEventListener('DOMContentLoaded', () => {
+    simulator = new WatermillSimulator();
+    efficiencyPanel = new EfficiencyPanel(simulator, API_BASE_URL, USE_API);
 
-        this.init();
-    }
-
-    init() {
-        this.simulator = new WatermillSimulator('viewerCanvas');
-        this.charts = new DataCharts();
-
-        this.shockwave = new ShockwaveEffect(
-            this.simulator.scene,
-            new THREE.Vector3(0, 0.3, 0)
-        );
-
-        this.particles = new GrainParticleSystem(this.simulator.scene, {
-            x: 0, y: 0.3, z: 0
-        });
-
-        this.setupCallbacks();
-        this.setupEventListeners();
-        this.startDataLoop();
-        this.startUpdateLoop();
-    }
-
-    setupCallbacks() {
-        this.simulator.onPounding = (impactEnergy, force) => {
-            this.onPounding(impactEnergy, force);
-        };
-
-        this.simulator.onUpdate = (state) => {
-            this.onSimulationUpdate(state);
-        };
-    }
-
-    setupEventListeners() {
-        const deviceSelect = document.getElementById('deviceSelect');
-        deviceSelect.addEventListener('change', (e) => {
-            this.currentDevice = e.target.value;
-            this.resetSimulation();
-            this.loadDeviceData();
-        });
-
-        const speedSlider = document.getElementById('speedSlider');
-        const speedValue = document.getElementById('speedValue');
-        speedSlider.addEventListener('input', (e) => {
-            this.wheelSpeed = parseFloat(e.target.value);
-            speedValue.textContent = `${this.wheelSpeed} RPM`;
-            this.simulator.setSpeed(this.wheelSpeed);
-        });
-
-        const massSlider = document.getElementById('massSlider');
-        const massValue = document.getElementById('massValue');
-        massSlider.addEventListener('input', (e) => {
-            this.pestleMass = parseFloat(e.target.value);
-            massValue.textContent = `${this.pestleMass} kg`;
-            this.simulator.setPestleMass(this.pestleMass);
-            this.charts.updateHeatmapForHardness(this.grainHardness);
-        });
-
-        const hardnessSlider = document.getElementById('hardnessSlider');
-        const hardnessValue = document.getElementById('hardnessValue');
-        hardnessSlider.addEventListener('input', (e) => {
-            this.grainHardness = parseFloat(e.target.value);
-            hardnessValue.textContent = this.grainHardness.toFixed(2);
-            this.charts.updateHeatmapForHardness(this.grainHardness);
-        });
-
-        document.getElementById('applyParamsBtn').addEventListener('click', () => {
-            this.applyParameters();
-        });
-
-        document.getElementById('resetSimBtn').addEventListener('click', () => {
-            this.resetSimulation();
-        });
-
-        document.getElementById('playPauseBtn').addEventListener('click', () => {
-            this.togglePlay();
-        });
-
-        document.getElementById('resetViewBtn').addEventListener('click', () => {
-            this.simulator.resetView();
-        });
-
-        document.getElementById('toggleParticlesBtn').addEventListener('click', (e) => {
-            this.toggleParticles();
-            e.currentTarget.classList.toggle('active');
-        });
-
-        window.addEventListener('resize', () => {
-            this.onResize();
-        });
-    }
-
-    onPounding(impactEnergy, force) {
-        if (this.showParticles && this.particles) {
-            this.particles.triggerPounding(impactEnergy, force);
+    document.getElementById('playPauseBtn')?.addEventListener('click', () => {
+        const isPlaying = simulator.togglePlay();
+        const playIcon = document.getElementById('playIcon');
+        if (playIcon) {
+            playIcon.textContent = isPlaying ? '⏸' : '▶';
         }
+    });
 
-        if (this.shockwave) {
-            this.shockwave.trigger();
+    document.getElementById('toggleParticlesBtn')?.addEventListener('click', () => {
+        const showParticles = simulator.toggleParticles();
+        const btn = document.getElementById('toggleParticlesBtn');
+        if (btn) {
+            btn.classList.toggle('active', showParticles);
         }
+    });
 
-        this.impactCount++;
-        this.charts.recordImpact(force);
+    document.getElementById('resetViewBtn')?.addEventListener('click', () => {
+        simulator.resetView();
+    });
 
-        this.checkAlerts(force);
-    }
-
-    onSimulationUpdate(state) {
-        document.getElementById('speedDisplay').textContent = state.wheelSpeed.toFixed(1);
-        document.getElementById('displacementDisplay').textContent = state.pestlePosition.toFixed(3);
-
-        const forceDisplay = state.isPounding
-            ? (this.pestleMass * 9.81 * 5).toFixed(0)
-            : (this.pestleMass * 9.81).toFixed(0);
-        document.getElementById('forceDisplay').textContent = forceDisplay;
-
-        document.getElementById('impactsDisplay').textContent = this.impactCount;
-    }
-
-    startDataLoop() {
-        setInterval(() => {
-            if (!this.isPlaying) return;
-
-            if (this.particles) {
-                this.currentParticleSize = this.particles.getAverageSize();
-                const reductionRatio = this.particles.getReductionRatio();
-                this.currentEfficiency = this.calculateEfficiency(reductionRatio);
-            }
-
-            document.getElementById('particleDisplay').textContent = this.currentParticleSize.toFixed(2);
-            document.getElementById('efficiencyDisplay').textContent = (this.currentEfficiency * 100).toFixed(1);
-
-            const force = this.pestleMass * 9.81;
-            this.charts.addDataPoint(
-                this.wheelSpeed,
-                force,
-                this.currentParticleSize,
-                this.currentEfficiency
-            );
-        }, 1000);
-    }
-
-    startUpdateLoop() {
-        const animate = () => {
-            const deltaTime = 1 / 60;
-
-            if (this.particles && this.showParticles) {
-                this.particles.update(deltaTime);
-            }
-
-            if (this.shockwave) {
-                this.shockwave.update(deltaTime);
-            }
-
-            requestAnimationFrame(animate);
-        };
-
-        animate();
-    }
-
-    calculateEfficiency(reductionRatio) {
-        const speedFactor = Math.exp(-Math.pow((this.wheelSpeed - 28) / 20, 2));
-        const massFactor = Math.exp(-Math.pow((this.pestleMass - 30) / 20, 2));
-        const hardnessFactor = 0.5 + this.grainHardness * 0.5;
-
-        const baseEfficiency = reductionRatio * speedFactor * massFactor * hardnessFactor;
-        return Math.min(1, Math.max(0, baseEfficiency));
-    }
-
-    applyParameters() {
-        if (this.useApi) {
-            fetch(`${this.apiBaseUrl}/simulation/params`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    device_id: this.currentDevice,
-                    cam_radius: 0.3,
-                    cam_eccentricity: 0.15,
-                    pestle_mass: this.pestleMass,
-                    pestle_length: 1.2,
-                    grain_initial_size: this.initialParticleSize,
-                    grain_hardness: this.grainHardness
-                })
-            }).catch(err => console.warn('API not available:', err));
-        }
-
-        this.addAlert('info', '参数已更新', `转速: ${this.wheelSpeed} RPM, 质量: ${this.pestleMass} kg`);
-    }
-
-    resetSimulation() {
-        this.impactCount = 0;
-        this.currentParticleSize = this.initialParticleSize;
-        this.currentEfficiency = 0;
-
-        if (this.particles) {
-            this.particles.reset();
-        }
-
-        this.charts.reset();
-
-        this.simulator.time = 0;
-        this.simulator.camAngle = 0;
-
-        document.getElementById('impactsDisplay').textContent = '0';
-        document.getElementById('particleDisplay').textContent = this.initialParticleSize.toFixed(2);
-        document.getElementById('efficiencyDisplay').textContent = '0';
-
-        this.addAlert('info', '仿真已重置', '水碓仿真系统已重置');
-    }
-
-    togglePlay() {
-        this.isPlaying = this.simulator.togglePlay();
-        document.getElementById('playIcon').textContent = this.isPlaying ? '⏸' : '▶';
-    }
-
-    toggleParticles() {
-        this.showParticles = !this.showParticles;
-        if (this.particles) {
-            this.particles.setActive(this.showParticles);
-        }
-    }
-
-    checkAlerts(force) {
-        if (this.wheelSpeed > 55) {
-            this.addAlert('warning', '水轮超速', `当前转速: ${this.wheelSpeed.toFixed(1)} RPM`);
-        }
-
-        if (this.currentEfficiency > 0 && this.currentEfficiency < 0.2 && this.impactCount > 20) {
-            this.addAlert('warning', '效率过低', `当前效率: ${(this.currentEfficiency * 100).toFixed(1)}%`);
-        }
-    }
-
-    addAlert(severity, title, message) {
-        const alertList = document.getElementById('alertList');
-        const noAlerts = alertList.querySelector('.no-alerts');
-        if (noAlerts) {
-            noAlerts.remove();
-        }
-
-        const time = new Date().toLocaleTimeString('zh-CN');
-
-        const alertItem = document.createElement('div');
-        alertItem.className = `alert-item ${severity}`;
-        alertItem.innerHTML = `
-            <div class="alert-time">${time}</div>
-            <div class="alert-title">${title}</div>
-            <div class="alert-msg">${message}</div>
-        `;
-
-        alertList.insertBefore(alertItem, alertList.firstChild);
-
-        const items = alertList.querySelectorAll('.alert-item');
-        if (items.length > 20) {
-            for (let i = 20; i < items.length; i++) {
-                items[i].remove();
+    const analyzeBtn = document.getElementById('analyzeBtn') || document.createElement('button');
+    if (!document.getElementById('analyzeBtn')) {
+        analyzeBtn.id = 'analyzeBtn';
+        analyzeBtn.className = 'btn btn-primary';
+        analyzeBtn.innerHTML = '<i class="fas fa-chart-line"></i> 效率分析';
+        analyzeBtn.style.marginTop = '10px';
+        const sidebar = document.querySelector('.sidebar');
+        if (sidebar) {
+            const panels = sidebar.querySelectorAll('.panel');
+            if (panels.length > 1) {
+                panels[1].appendChild(analyzeBtn);
             }
         }
-
-        setTimeout(() => {
-            if (alertItem.parentNode) {
-                alertItem.style.opacity = '0';
-                alertItem.style.transition = 'opacity 0.5s';
-                setTimeout(() => alertItem.remove(), 500);
-            }
-        }, 10000);
     }
+    analyzeBtn.addEventListener('click', async () => {
+        await runEfficiencyAnalysis();
+    });
 
-    loadDeviceData() {
-        if (this.useApi) {
-            fetch(`${this.apiBaseUrl}/simulation/params?device_id=${this.currentDevice}`)
-                .then(res => res.json())
-                .then(data => {
-                    if (data.success && data.data) {
-                        const params = data.data;
-                        this.pestleMass = params.pestle_mass;
-                        this.grainHardness = params.grain_hardness;
-                        this.initialParticleSize = params.grain_initial_size;
+    setupKeyboardControls();
+    console.log('Watermill simulation initialized with modular architecture');
+    console.log('3D Rendering: water_hammer_3d.js | Efficiency Panel: efficiency_panel.js');
+});
 
-                        document.getElementById('massSlider').value = params.pestle_mass;
-                        document.getElementById('massValue').textContent = `${params.pestle_mass} kg`;
-                        document.getElementById('hardnessSlider').value = params.grain_hardness;
-                        document.getElementById('hardnessValue').textContent = params.grain_hardness.toFixed(2);
-
-                        this.simulator.setPestleMass(params.pestle_mass);
-                        this.charts.updateHeatmapForHardness(params.grain_hardness);
-                    }
-                })
-                .catch(err => console.warn('Failed to load device data:', err));
+function setupKeyboardControls() {
+    document.addEventListener('keydown', (e) => {
+        switch(e.code) {
+            case 'Space':
+                e.preventDefault();
+                document.getElementById('playBtn')?.click();
+                break;
+            case 'KeyR':
+                if (e.ctrlKey || e.metaKey) {
+                    e.preventDefault();
+                    document.getElementById('resetBtn')?.click();
+                }
+                break;
+            case 'KeyP':
+                document.getElementById('particleBtn')?.click();
+                break;
+            case 'KeyV':
+                document.getElementById('viewBtn')?.click();
+                break;
+            case 'ArrowUp':
+                e.preventDefault();
+                adjustSpeed(5);
+                break;
+            case 'ArrowDown':
+                e.preventDefault();
+                adjustSpeed(-5);
+                break;
         }
-    }
+    });
+}
 
-    onResize() {
-        if (this.charts) {
-            this.charts.resizeHeatmap();
-            this.charts.drawHeatmap();
-        }
+function adjustSpeed(delta) {
+    const slider = document.getElementById('speedSlider');
+    if (slider) {
+        const newValue = Math.min(80, Math.max(5, parseFloat(slider.value) + delta));
+        slider.value = newValue;
+        slider.dispatchEvent(new Event('input'));
     }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-    window.app = new WatermillApp();
+async function runEfficiencyAnalysis() {
+    const btn = document.getElementById('analyzeBtn');
+    if (!btn) return;
+    const originalText = btn.innerHTML;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 分析中...';
+    btn.disabled = true;
+
+    try {
+        const result = await efficiencyPanel.runEfficiencyAnalysis(
+            [10, 60],
+            [15, 40],
+            10
+        );
+
+        if (result && result.efficiency_matrix) {
+            showAnalysisResult(result);
+        }
+    } catch (e) {
+        console.error('Analysis failed:', e);
+        alert('效率分析失败');
+    } finally {
+        btn.innerHTML = originalText;
+        btn.disabled = false;
+    }
+}
+
+function drawSimpleHeatmap(container, result) {
+    const matrix = result.efficiency_matrix;
+    const steps = matrix.length;
+    const cellSize = Math.min(30, 350 / steps);
+
+    let html = '<div style="display: flex; flex-direction: column; align-items: center; gap: 8px;">';
+    html += '<div style="display: flex; align-items: center; gap: 10px;">';
+    html += `<span style="font-size: 11px; color: #888;">${result.speed_values[0].toFixed(0)}</span>`;
+    html += '<div style="display: grid; gap: 1px; background: #333; padding: 1px;">';
+
+    for (let i = 0; i < steps; i++) {
+        html += '<div style="display: flex; gap: 1px;">';
+        for (let j = 0; j < steps; j++) {
+            const eff = matrix[i][j];
+            const hue = 120 * eff;
+            const isOptimal = result.speed_values[i] === result.optimal_speed &&
+                             result.mass_values[j] === result.optimal_mass;
+            const border = isOptimal ? '2px solid #fff' : 'none';
+            html += `<div style="width: ${cellSize}px; height: ${cellSize}px; background: hsl(${hue}, 70%, 50%); border: ${border};"></div>`;
+        }
+        html += '</div>';
+    }
+
+    html += '</div>';
+    html += `<span style="font-size: 11px; color: #888;">${result.speed_values[steps-1].toFixed(0)}</span>`;
+    html += '</div>';
+    html += '<div style="display: flex; justify-content: space-between; width: 100%; padding: 0 30px;">';
+    html += `<span style="font-size: 11px; color: #888;">质量 ${result.mass_values[0].toFixed(0)}kg</span>`;
+    html += `<span style="font-size: 11px; color: #888;">${result.mass_values[steps-1].toFixed(0)}kg</span>`;
+    html += '</div>';
+    html += '<div style="display: flex; align-items: center; gap: 8px; margin-top: 5px;">';
+    html += '<span style="font-size: 11px; color: #888;">效率:</span>';
+    html += '<div style="width: 150px; height: 10px; background: linear-gradient(to right, hsl(0,70%,50%), hsl(60,70%,50%), hsl(120,70%,50%));"></div>';
+    html += '<span style="font-size: 11px; color: #888;">100%</span>';
+    html += '</div>';
+    html += '</div>';
+
+    container.innerHTML = html;
+}
+
+function showAnalysisResult(result) {
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Efficiency Analysis Result</h3>
+                <button class="modal-close" onclick="this.closest('.modal-overlay').remove()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="analysis-summary">
+                    <div class="summary-item">
+                        <span class="label">Optimal Speed:</span>
+                        <span class="value">${result.optimal_speed.toFixed(1)} RPM</span>
+                    </div>
+                    <div class="summary-item">
+                        <span class="label">Optimal Mass:</span>
+                        <span class="value">${result.optimal_mass.toFixed(1)} kg</span>
+                    </div>
+                    <div class="summary-item">
+                        <span class="label">Max Efficiency:</span>
+                        <span class="value highlight">${(result.max_efficiency * 100).toFixed(1)}%</span>
+                    </div>
+                </div>
+                <div id="efficiency-heatmap"></div>
+                <button class="btn-apply" id="applyOptimalBtn">
+                    <i class="fas fa-check"></i> Apply Optimal Parameters
+                </button>
+            </div>
+        </div>
+    `;
+
+    document.body.appendChild(modal);
+
+    modal.querySelector('#applyOptimalBtn').addEventListener('click', () => {
+        document.getElementById('speedSlider').value = result.optimal_speed;
+        document.getElementById('speedSlider').dispatchEvent(new Event('input'));
+        document.getElementById('massSlider').value = result.optimal_mass;
+        document.getElementById('massSlider').dispatchEvent(new Event('input'));
+        efficiencyPanel.applyParameters();
+        modal.remove();
+        efficiencyPanel.addAlert(
+            'Optimal Parameters Applied',
+            `Speed: ${result.optimal_speed.toFixed(1)} RPM, Mass: ${result.optimal_mass.toFixed(1)} kg`,
+            'info'
+        );
+    });
+
+    const heatmapDiv = document.getElementById('efficiency-heatmap');
+    if (heatmapDiv) {
+        drawSimpleHeatmap(heatmapDiv, result);
+    }
+}
+
+window.addEventListener('load', () => {
+    const style = document.createElement('style');
+    style.textContent = `
+        .modal-overlay {
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0, 0, 0, 0.8);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 2000;
+        }
+        .modal-content {
+            background: #1e1e2e;
+            border-radius: 12px;
+            padding: 24px;
+            max-width: 600px;
+            width: 90%;
+            border: 1px solid #444;
+        }
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            border-bottom: 1px solid #444;
+            padding-bottom: 12px;
+        }
+        .modal-header h3 {
+            margin: 0;
+            color: #e94560;
+        }
+        .modal-close {
+            background: none;
+            border: none;
+            color: #888;
+            font-size: 24px;
+            cursor: pointer;
+        }
+        .modal-close:hover { color: #fff; }
+        .analysis-summary {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 16px;
+            margin-bottom: 20px;
+        }
+        .summary-item {
+            background: #2a2a3e;
+            padding: 12px;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .summary-item .label {
+            display: block;
+            color: #888;
+            font-size: 12px;
+            margin-bottom: 4px;
+        }
+        .summary-item .value {
+            display: block;
+            color: #fff;
+            font-size: 18px;
+            font-weight: bold;
+        }
+        .summary-item .value.highlight {
+            color: #4ade80;
+        }
+        .btn-apply {
+            width: 100%;
+            padding: 12px;
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            margin-top: 16px;
+        }
+        .btn-apply:hover { opacity: 0.9; }
+        #efficiency-heatmap {
+            height: 350px;
+            margin-bottom: 16px;
+        }
+    `;
+    document.head.appendChild(style);
 });

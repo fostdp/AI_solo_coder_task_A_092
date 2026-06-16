@@ -1,0 +1,32 @@
+{
+  "channels": {
+    "dtu_to_simulator_buffer": 100,
+    "simulator_to_analyzer_buffer": 100,
+    "analyzer_to_alarm_buffer": 100,
+    "dtu_to_alarm_buffer": 100,
+    "simulator_to_db_buffer": 100
+  },
+  "simulation": {
+    "default_dt": 0.0166667,
+    "speed_timeout_seconds": 3.0
+  },
+  "mqtt": {
+    "broker_url": "mqtt://localhost:1883",
+    "client_id": "watermill_backend",
+    "qos": 1,
+    "topic_prefix": "watermill/alerts",
+    "connection_timeout_seconds": 5,
+    "reconnect_interval_seconds": 10
+  },
+  "alert_thresholds": {
+    "overspeed_rpm": 60.0,
+    "overheat_celsius": 60.0,
+    "abnormal_vibration": 5.0,
+    "low_efficiency": 0.3,
+    "overspeed_cooldown_seconds": 120,
+    "overheat_cooldown_seconds": 180,
+    "vibration_cooldown_seconds": 120,
+    "jam_cooldown_seconds": 60,
+    "low_efficiency_cooldown_seconds": 300
+  }
+}

@@ -9,19 +9,20 @@ use axum::{
 use chrono::Utc;
 use parking_lot::Mutex;
 use serde::Deserialize;
-use tracing::debug;
+use tracing::{debug, error, info, warn};
 
-use crate::alerts::AlertManager;
 use crate::database::ClickHouseClient;
-use crate::efficiency::CrushingAnalyzer;
+use crate::messages::{ModuleMessage, ModuleSender};
+use crate::dtu_receiver::DtuReceiver;
 use crate::models::*;
-use crate::simulation::DynamicsSimulator;
+use crate::ModuleChannels;
 
 pub struct AppState {
     pub db: Arc<ClickHouseClient>,
-    pub alert_manager: Arc<AlertManager>,
-    pub simulators: Mutex<std::collections::HashMap<String, DynamicsSimulator>>,
-    pub analyzers: Mutex<std::collections::HashMap<String, CrushingAnalyzer>>,
+    pub dtu_receiver: Arc<tokio::sync::Mutex<DtuReceiver>>,
+    pub channels: ModuleChannels,
+    pub simulators: Mutex<std::collections::HashMap<String, crate::simulation::DynamicsSimulator>>,
+    pub analyzers: Mutex<std::collections::HashMap<String, crate::efficiency::CrushingAnalyzer>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,71 +53,66 @@ pub async fn ingest_sensor_data(
 ) -> impl IntoResponse {
     debug!("Ingesting sensor data for device: {}", reading.device_id);
 
-    if let Err(e) = state.db.insert_sensor_reading(&reading).await {
+    let mut dtu = state.dtu_receiver.lock().await;
+
+    match dtu.process_single_reading(reading.clone()).await {
+        Ok(validated) => {
+            (
+                StatusCode::OK,
+                Json(ApiResponse::success(serde_json::json!({
+                    "received": true,
+                    "validated": true,
+                    "device_id": reading.device_id,
+                    "received_at": validated.received_at.to_rfc3339(),
+                    "errors": [] as [String; 0]
+                }))),
+            )
+        }
+        Err(errors) => {
+            warn!("Sensor data validation failed for {}: {:?}", reading.device_id, errors);
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ApiResponse::<()>::error(&format!("Validation failed: {:?}", errors))),
+            )
+        }
+    }
+}
+
+pub async fn batch_ingest(
+    State(state): State<Arc<AppState>>,
+    Json(readings): Json<Vec<SensorReading>>,
+) -> impl IntoResponse {
+    if readings.is_empty() {
         return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiResponse::<()>::error(&format!("Database error: {}", e))),
+            StatusCode::BAD_REQUEST,
+            Json(ApiResponse::<()>::error("Empty batch")),
         );
     }
 
-    process_alerts(&state, &reading).await;
+    let mut dtu = state.dtu_receiver.lock().await;
 
-    let mut simulators = state.simulators.lock();
-    let simulator = simulators
-        .entry(reading.device_id.clone())
-        .or_insert_with(|| {
-            let params = SimulationParams::default();
-            DynamicsSimulator::new(params)
-        });
+    let (success, failures) = dtu.process_batch_readings(readings).await;
 
-    let step = simulator.step(1.0 / 60.0, reading.water_wheel_speed);
-
-    let mut analyzers = state.analyzers.lock();
-    let analyzer = analyzers
-        .entry(reading.device_id.clone())
-        .or_insert_with(|| {
-            let params = SimulationParams::default();
-            CrushingAnalyzer::new(params)
-        });
-
-    if step.is_pounding && step.impact_energy > 0.0 {
-        let result = analyzer.process_impact(step.impact_energy, 1.0 / 60.0);
-        if let Err(e) = state.db.insert_efficiency_metrics(&result.metrics).await {
-            debug!("Failed to insert efficiency metrics: {}", e);
-        }
+    if !failures.is_empty() {
+        warn!(
+            "Batch ingest completed with {} failures out of {}",
+            failures.len(),
+            success.len() + failures.len()
+        );
     }
 
     (
         StatusCode::OK,
         Json(ApiResponse::success(serde_json::json!({
-            "received": true,
-            "device_id": reading.device_id,
-            "simulation_step": {
-                "pestle_position": step.pestle_position,
-                "pounding_force": step.pounding_force,
-                "is_pounding": step.is_pounding,
-            }
+            "success_count": success.len(),
+            "failure_count": failures.len(),
+            "total": success.len() + failures.len(),
+            "failures": failures.iter().map(|(idx, errs)| serde_json::json!({
+                "index": idx,
+                "errors": errs
+            })).collect::<Vec<_>>()
         }))),
     )
-}
-
-async fn process_alerts(state: &Arc<AppState>, reading: &SensorReading) {
-    let device_id = &reading.device_id;
-
-    state
-        .alert_manager
-        .check_and_alert_over_speed(device_id, reading.water_wheel_speed)
-        .await;
-
-    state
-        .alert_manager
-        .check_and_alert_high_temp(device_id, reading.temperature)
-        .await;
-
-    state
-        .alert_manager
-        .check_and_alert_abnormal_vibration(device_id, reading.vibration)
-        .await;
 }
 
 pub async fn get_sensor_data(
@@ -182,34 +178,28 @@ pub async fn get_alerts(
         limit: query.limit,
     };
 
-    let db_alerts = match state.db.query_alerts(&params).await {
-        Ok(a) => a,
-        Err(e) => {
-            debug!("Failed to query alerts from DB: {}", e);
-            Vec::new()
+    match state.db.query_alerts(&params).await {
+        Ok(alerts) => {
+            let mut all_alerts = alerts;
+            all_alerts.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+
+            if let Some(limit) = query.limit {
+                all_alerts.truncate(limit);
+            }
+
+            (
+                StatusCode::OK,
+                Json(ApiResponse::success(serde_json::json!({
+                    "count": all_alerts.len(),
+                    "records": all_alerts
+                }))),
+            )
         }
-    };
-
-    let recent_alerts = state
-        .alert_manager
-        .get_recent_alerts(query.device_id.as_deref(), 50);
-
-    let mut all_alerts = db_alerts;
-    all_alerts.extend(recent_alerts);
-    all_alerts.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
-    all_alerts.dedup_by(|a, b| a.timestamp == b.timestamp && a.alert_type == b.alert_type);
-
-    if let Some(limit) = query.limit {
-        all_alerts.truncate(limit);
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiResponse::<()>::error(&format!("Query error: {}", e))),
+        ),
     }
-
-    (
-        StatusCode::OK,
-        Json(ApiResponse::success(serde_json::json!({
-            "count": all_alerts.len(),
-            "records": all_alerts
-        }))),
-    )
 }
 
 pub async fn get_simulation_params(
@@ -238,14 +228,9 @@ pub async fn update_simulation_params(
 ) -> impl IntoResponse {
     match state.db.upsert_simulation_params(&params).await {
         Ok(_) => {
-            let mut simulators = state.simulators.lock();
-            if let Some(sim) = simulators.get_mut(&params.device_id) {
-                sim.set_params(params.clone());
-            }
-
-            let mut analyzers = state.analyzers.lock();
-            if let Some(analyzer) = analyzers.get_mut(&params.device_id) {
-                analyzer.set_params(params.clone());
+            let dtu = state.dtu_receiver.lock().await;
+            if let Err(e) = dtu.broadcast_params_update(params.clone()).await {
+                error!("Failed to broadcast params update to modules: {}", e);
             }
 
             (
@@ -292,7 +277,7 @@ pub async fn run_simulation(
         .entry(req.device_id.clone())
         .or_insert_with(|| {
             let params = SimulationParams::default();
-            DynamicsSimulator::new(params)
+            crate::simulation::DynamicsSimulator::new(params)
         });
 
     simulator.reset();
@@ -316,6 +301,45 @@ pub struct SimulationRequest {
     pub steps: usize,
 }
 
+#[derive(Debug, serde::Deserialize)]
+pub struct ResetRequest {
+    pub device_id: String,
+}
+
+pub async fn reset_simulation(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ResetRequest>,
+) -> impl IntoResponse {
+    info!("Reset request for device: {}", req.device_id);
+
+    {
+        let mut simulators = state.simulators.lock();
+        if let Some(sim) = simulators.get_mut(&req.device_id) {
+            sim.reset();
+        }
+
+        let mut analyzers = state.analyzers.lock();
+        if let Some(analyzer) = analyzers.get_mut(&req.device_id) {
+            analyzer.reset();
+        }
+    }
+
+    {
+        let dtu = state.dtu_receiver.lock().await;
+        if let Err(e) = dtu.broadcast_reset(req.device_id.clone()).await {
+            error!("Failed to broadcast reset to modules: {}", e);
+        }
+    }
+
+    (
+        StatusCode::OK,
+        Json(ApiResponse::success(serde_json::json!({
+            "reset": true,
+            "device_id": req.device_id
+        }))),
+    )
+}
+
 pub async fn analyze_efficiency(
     State(state): State<Arc<AppState>>,
     Json(req): Json<EfficiencyAnalysisRequest>,
@@ -325,7 +349,7 @@ pub async fn analyze_efficiency(
         .entry(req.device_id.clone())
         .or_insert_with(|| {
             let params = SimulationParams::default();
-            CrushingAnalyzer::new(params)
+            crate::efficiency::CrushingAnalyzer::new(params)
         });
 
     let (speed_values, mass_values, efficiency_matrix) = analyzer.generate_efficiency_matrix(
@@ -396,35 +420,4 @@ pub async fn get_devices(State(state): State<Arc<AppState>>) -> impl IntoRespons
             "devices": all_devices
         }))),
     )
-}
-
-pub async fn batch_ingest(
-    State(state): State<Arc<AppState>>,
-    Json(readings): Json<Vec<SensorReading>>,
-) -> impl IntoResponse {
-    if readings.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(ApiResponse::<()>::error("Empty batch")),
-        );
-    }
-
-    match state.db.insert_sensor_batch(&readings).await {
-        Ok(_) => {
-            for reading in &readings {
-                process_alerts(&state, reading).await;
-            }
-
-            (
-                StatusCode::OK,
-                Json(ApiResponse::success(serde_json::json!({
-                    "inserted": readings.len()
-                }))),
-            )
-        }
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiResponse::<()>::error(&format!("Batch insert failed: {}", e))),
-        ),
-    }
 }

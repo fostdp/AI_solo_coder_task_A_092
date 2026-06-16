@@ -1,0 +1,60 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+
+  external_labels:
+    monitor: 'watermill-monitor'
+    cluster: 'production'
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+          # - alertmanager:9093
+
+rule_files:
+  # - "alerts.yml"
+
+scrape_configs:
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  - job_name: 'rust-backend'
+    scrape_interval: 5s
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['rust-backend:9090']
+        labels:
+          service: 'watermill-backend'
+          group: 'backend'
+
+  - job_name: 'clickhouse'
+    scrape_interval: 30s
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['clickhouse:9363']
+        labels:
+          service: 'clickhouse'
+          group: 'database'
+
+  - job_name: 'mqtt-broker'
+    scrape_interval: 30s
+    static_configs:
+      - targets: ['mqtt-broker:18083']
+        labels:
+          service: 'emqx'
+          group: 'messaging'
+    metrics_path: '/api/v5/prometheus/auth'
+    basic_auth:
+      username: 'admin'
+      password: 'public'
+
+  - job_name: 'node-exporter'
+    scrape_interval: 30s
+    static_configs:
+      - targets: ['node-exporter:9100']
+        labels:
+          service: 'node-exporter'
+          group: 'monitoring'

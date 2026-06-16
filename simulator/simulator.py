@@ -4,11 +4,81 @@ import random
 import math
 import requests
 import argparse
+import os
 from datetime import datetime, timezone
 from dataclasses import dataclass, asdict
-from typing import List, Optional
+from typing import List, Optional, Dict
 
-API_BASE_URL = "http://localhost:8080/api"
+API_BASE_URL = os.environ.get("API_BASE_URL", "http://localhost:8080/api")
+
+GRAIN_TYPES: Dict[str, Dict] = {
+    "rice": {
+        "name": "水稻",
+        "initial_size": 5.0,
+        "hardness": 0.75,
+        "optimal_moisture": 0.12,
+        "min_moisture": 0.08,
+        "max_moisture": 0.18,
+        "density": 850.0,
+        "color": "#F5DEB3",
+        "breakage_factor": 1.0,
+    },
+    "wheat": {
+        "name": "小麦",
+        "initial_size": 6.0,
+        "hardness": 0.85,
+        "optimal_moisture": 0.14,
+        "min_moisture": 0.10,
+        "max_moisture": 0.20,
+        "density": 780.0,
+        "color": "#F5DEB3",
+        "breakage_factor": 0.9,
+    },
+    "corn": {
+        "name": "玉米",
+        "initial_size": 8.0,
+        "hardness": 0.65,
+        "optimal_moisture": 0.15,
+        "min_moisture": 0.10,
+        "max_moisture": 0.22,
+        "density": 720.0,
+        "color": "#FFD700",
+        "breakage_factor": 1.2,
+    },
+    "millet": {
+        "name": "小米",
+        "initial_size": 3.0,
+        "hardness": 0.90,
+        "optimal_moisture": 0.11,
+        "min_moisture": 0.07,
+        "max_moisture": 0.16,
+        "density": 900.0,
+        "color": "#DEB887",
+        "breakage_factor": 0.8,
+    },
+    "sorghum": {
+        "name": "高粱",
+        "initial_size": 4.5,
+        "hardness": 0.80,
+        "optimal_moisture": 0.13,
+        "min_moisture": 0.09,
+        "max_moisture": 0.18,
+        "density": 820.0,
+        "color": "#8B4513",
+        "breakage_factor": 1.1,
+    },
+    "barley": {
+        "name": "大麦",
+        "initial_size": 5.5,
+        "hardness": 0.70,
+        "optimal_moisture": 0.13,
+        "min_moisture": 0.09,
+        "max_moisture": 0.19,
+        "density": 750.0,
+        "color": "#D2B48C",
+        "breakage_factor": 0.95,
+    },
+}
 
 
 @dataclass
@@ -32,24 +102,36 @@ class WatermillSensorSimulator:
         pestle_mass: float = 25.0,
         cam_radius: float = 0.3,
         cam_eccentricity: float = 0.15,
-        initial_particle_size: float = 5.0,
-        grain_hardness: float = 0.8,
-        moisture_content: float = 0.12,
+        grain_type: str = "rice",
+        moisture_content: Optional[float] = None,
     ):
         self.device_id = device_id
         self.base_speed = base_speed
         self.pestle_mass = pestle_mass
         self.cam_radius = cam_radius
         self.cam_eccentricity = cam_eccentricity
-        self.initial_particle_size = initial_particle_size
-        self.grain_hardness = grain_hardness
-        self.moisture_content = moisture_content
+
+        if grain_type not in GRAIN_TYPES:
+            raise ValueError(f"Unknown grain type: {grain_type}. Available: {list(GRAIN_TYPES.keys())}")
+
+        self.grain_type = grain_type
+        self.grain_config = GRAIN_TYPES[grain_type]
+        self.initial_particle_size = self.grain_config["initial_size"]
+        self.grain_hardness = self.grain_config["hardness"]
+        self.breakage_factor = self.grain_config["breakage_factor"]
+
+        if moisture_content is None:
+            moisture_content = self.grain_config["optimal_moisture"]
+
+        min_moisture = self.grain_config["min_moisture"]
+        max_moisture = self.grain_config["max_moisture"]
+        self.moisture_content = max(min_moisture, min(max_moisture, moisture_content))
 
         self.time = 0.0
         self.cam_angle = 0.0
         self.pestle_position = 0.0
         self.pestle_velocity = 0.0
-        self.current_particle_size = initial_particle_size
+        self.current_particle_size = self.initial_particle_size
         self.cumulative_impacts = 0
         self.temperature = 25.0
         self.vibration = 0.5
@@ -65,6 +147,8 @@ class WatermillSensorSimulator:
         self.speed_variation = 0.0
         self.jammed = False
         self.jam_timer = 0.0
+
+        self._moisture_correction = self._calculate_moisture_correction()
 
     def step(self, dt: float) -> SensorReading:
         self.time += dt
@@ -304,9 +388,14 @@ def run_single_device(
     duration: Optional[float] = None,
     batch_mode: bool = False,
     batch_size: int = 10,
+    grain_type: str = "rice",
+    moisture_content: Optional[float] = None,
 ):
+    grain_config = GRAIN_TYPES.get(grain_type, GRAIN_TYPES["rice"])
     print(f"Starting simulator for device: {device_id}")
     print(f"  Base speed: {speed} RPM")
+    print(f"  Grain type: {grain_type} ({grain_config['name']})")
+    print(f"  Moisture: {moisture_content if moisture_content else grain_config['optimal_moisture']:.2%}")
     print(f"  Interval: {interval}s")
     print(f"  Batch mode: {batch_mode}")
     print(f"  API URL: {API_BASE_URL}")
@@ -315,6 +404,8 @@ def run_single_device(
     simulator = WatermillSensorSimulator(
         device_id=device_id,
         base_speed=speed,
+        grain_type=grain_type,
+        moisture_content=moisture_content,
     )
 
     batch_buffer: List[SensorReading] = []
@@ -370,16 +461,23 @@ def run_multiple_devices(
     speed_range: tuple = (15, 35),
     interval: float = 60.0,
     duration: Optional[float] = None,
+    grain_type: str = "rice",
 ):
+    grain_config = GRAIN_TYPES.get(grain_type, GRAIN_TYPES["rice"])
     print(f"Starting simulators for {len(device_ids)} devices: {', '.join(device_ids)}")
     print(f"  Speed range: {speed_range[0]}-{speed_range[1]} RPM")
+    print(f"  Grain type: {grain_type} ({grain_config['name']})")
     print(f"  Interval: {interval}s")
     print("-" * 50)
 
     simulators = []
     for device_id in device_ids:
         speed = random.uniform(*speed_range)
-        sim = WatermillSensorSimulator(device_id=device_id, base_speed=speed)
+        sim = WatermillSensorSimulator(
+            device_id=device_id,
+            base_speed=speed,
+            grain_type=grain_type,
+        )
         simulators.append(sim)
         print(f"  {device_id}: {speed:.1f} RPM")
 
@@ -419,10 +517,21 @@ def generate_historical_data(
     hours: int = 24,
     speed: float = 25.0,
     interval: float = 60.0,
+    grain_type: str = "rice",
+    moisture_content: Optional[float] = None,
 ):
+    grain_config = GRAIN_TYPES.get(grain_type, GRAIN_TYPES["rice"])
     print(f"Generating {hours}h of historical data for {device_id}...")
+    print(f"  Grain type: {grain_type} ({grain_config['name']})")
+    print(f"  Base speed: {speed} RPM")
+    print(f"  Interval: {interval}s")
 
-    simulator = WatermillSensorSimulator(device_id=device_id, base_speed=speed)
+    simulator = WatermillSensorSimulator(
+        device_id=device_id,
+        base_speed=speed,
+        grain_type=grain_type,
+        moisture_content=moisture_content,
+    )
 
     total_readings = int(hours * 3600 / interval)
     readings: List[SensorReading] = []
@@ -450,20 +559,33 @@ def main():
     parser.add_argument(
         "--device",
         type=str,
-        default="mill-001",
+        default=os.environ.get("DEVICE_ID", "mill-001"),
         help="设备ID (默认: mill-001)",
     )
     parser.add_argument(
         "--speed",
         type=float,
-        default=25.0,
+        default=float(os.environ.get("WHEEL_SPEED_RPM", "25.0")),
         help="基础转速 RPM (默认: 25)",
+    )
+    parser.add_argument(
+        "--grain",
+        type=str,
+        default=os.environ.get("GRAIN_TYPE", "rice"),
+        choices=list(GRAIN_TYPES.keys()),
+        help=f"谷物种类 (默认: rice). 可选: {', '.join(GRAIN_TYPES.keys())}",
+    )
+    parser.add_argument(
+        "--moisture",
+        type=float,
+        default=None,
+        help="含水率 (默认: 谷物最优含水率)",
     )
     parser.add_argument(
         "--interval",
         type=float,
-        default=60.0,
-        help="采样间隔秒 (默认: 60)",
+        default=float(os.environ.get("SEND_INTERVAL_MS", "1000")) / 1000.0,
+        help="采样间隔秒 (默认: 1.0)",
     )
     parser.add_argument(
         "--duration",
@@ -503,12 +625,23 @@ def main():
     parser.add_argument(
         "--api-url",
         type=str,
-        default=API_BASE_URL,
+        default=os.environ.get("API_BASE_URL", API_BASE_URL),
         help="API基础URL",
+    )
+    parser.add_argument(
+        "--list-grains",
+        action="store_true",
+        help="列出所有支持的谷物种类并退出",
     )
 
     args = parser.parse_args()
     API_BASE_URL = args.api_url
+
+    if args.list_grains:
+        print("支持的谷物种类:")
+        for key, config in GRAIN_TYPES.items():
+            print(f"  {key:10s} - {config['name']:8s} 初始粒度: {config['initial_size']:.1f}mm, 硬度: {config['hardness']:.2f}, 最优含水率: {config['optimal_moisture']*100:.0f}%")
+        return
 
     if args.historical:
         generate_historical_data(
@@ -516,6 +649,8 @@ def main():
             hours=args.historical,
             speed=args.speed,
             interval=args.interval,
+            grain_type=args.grain,
+            moisture_content=args.moisture,
         )
     elif args.multi:
         run_multiple_devices(
@@ -523,6 +658,7 @@ def main():
             speed_range=(args.speed * 0.6, args.speed * 1.4),
             interval=args.interval,
             duration=args.duration,
+            grain_type=args.grain,
         )
     else:
         run_single_device(
@@ -532,6 +668,8 @@ def main():
             duration=args.duration,
             batch_mode=args.batch,
             batch_size=args.batch_size,
+            grain_type=args.grain,
+            moisture_content=args.moisture,
         )
 
 

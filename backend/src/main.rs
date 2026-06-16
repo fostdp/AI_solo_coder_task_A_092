@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use axum::{
-    http::Method,
+    body::Body,
+    http::{Method, Request, StatusCode},
     routing::{get, post},
     Router,
 };
@@ -10,6 +11,9 @@ use tokio::sync::mpsc;
 use tracing::{info, level_filters::LevelFilter};
 use tracing_subscriber::{fmt, EnvFilter, Registry};
 use tracing_subscriber::layer::SubscriberExt;
+use metrics_exporter_prometheus::PrometheusBuilder;
+use metrics::histogram;
+use std::time::Instant;
 
 mod alerts;
 mod config_loader;
@@ -21,6 +25,7 @@ mod dynamics_simulator;
 mod efficiency;
 mod messages;
 mod alarm_mqtt;
+mod metrics;
 mod models;
 mod routes;
 mod simulation;
@@ -70,6 +75,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     info!("Starting Watermill Backend Service...");
     info!("Loading configuration files...");
+
+    metrics::init_metrics();
+    info!("Metrics system initialized");
+
+    let prometheus_port: u16 = std::env::var("PROMETHEUS_PORT")
+        .unwrap_or_else(|_| "9090".to_string())
+        .parse()
+        .unwrap_or(9090);
+
+    let prometheus_handle = PrometheusBuilder::new()
+        .with_http_listener(([0, 0, 0, 0], prometheus_port))
+        .install_recorder()
+        .expect("Failed to install Prometheus recorder");
+    info!("Prometheus metrics exporter started on port {}", prometheus_port);
 
     let _ = &*config_loader::DYNAMICS_PARAMS;
     let _ = &*config_loader::PARTICLE_PARAMS;
@@ -174,8 +193,44 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE, Method::OPTIONS])
         .allow_headers(Any);
 
+    async fn metrics_handler() -> (StatusCode, [( &'static str, &'static str); 1], String) {
+        match metrics_exporter_prometheus::PrometheusBuilder::new().build() {
+            Ok(handle) => {
+                (StatusCode::OK, [("Content-Type", "text/plain; charset=utf-8")], handle.render())
+            }
+            Err(_) => {
+                (StatusCode::INTERNAL_SERVER_ERROR, [("Content-Type", "text/plain")], "Failed to render metrics".to_string())
+            }
+        }
+    }
+
+    async fn track_metrics<B>(req: Request<B>, next: axum::middleware::Next<B>) -> Result<axum::response::Response, StatusCode> {
+        let start = Instant::now();
+        let path = req.uri().path().to_string();
+        let method = req.method().clone();
+
+        let response = next.run(req).await;
+
+        let duration = start.elapsed().as_secs_f64();
+        let status = response.status().as_u16();
+
+        histogram!(
+            "http_request_duration_seconds",
+            duration,
+            &[
+                ("method", method.as_str()),
+                ("path", path.as_str()),
+            ]
+        );
+
+        metrics::increment_http_request(method.as_str(), &path, status);
+
+        Ok(response)
+    }
+
     let app = Router::new()
         .route("/health", get(routes::health_handler))
+        .route("/metrics", get(metrics_handler))
         .route("/api/sensor/ingest", post(routes::ingest_sensor_data))
         .route("/api/sensor/batch", post(routes::batch_ingest))
         .route("/api/sensor/data", get(routes::get_sensor_data))
@@ -189,6 +244,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/simulation/run", post(routes::run_simulation))
         .route("/api/simulation/reset", post(routes::reset_simulation))
         .route("/api/devices", get(routes::get_devices))
+        .layer(axum::middleware::from_fn(track_metrics))
         .layer(cors)
         .with_state(app_state);
 

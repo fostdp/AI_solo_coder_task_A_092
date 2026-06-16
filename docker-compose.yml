@@ -1,0 +1,199 @@
+version: '3.8'
+
+x-clickhouse-config: &clickhouse-config
+  CLICKHOUSE_DB: watermill_db
+  CLICKHOUSE_USER: default
+  CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+  TZ: Asia/Shanghai
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.3-alpine
+    container_name: watermill-clickhouse
+    restart: unless-stopped
+    environment:
+      <<: *clickhouse-config
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./clickhouse/config.xml:/etc/clickhouse-server/config.d/custom.xml:ro
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - watermill-net
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+
+  mqtt-broker:
+    image: emqx:5.5-alpine
+    container_name: watermill-mqtt
+    restart: unless-stopped
+    environment:
+      EMQX_NAME: watermill-emqx
+      EMQX_HOST: mqtt-broker
+      TZ: Asia/Shanghai
+    ports:
+      - "1883:1883"
+      - "8083:8083"
+      - "18083:18083"
+    volumes:
+      - emqx_data:/opt/emqx/data
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    networks:
+      - watermill-net
+
+  rust-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: watermill-backend
+    restart: unless-stopped
+    environment:
+      RUST_LOG: info
+      RUST_BACKTRACE: 1
+      HOST: 0.0.0.0
+      PORT: 8080
+      PROMETHEUS_PORT: 9090
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_DB: watermill_db
+      MQTT_BROKER: mqtt://mqtt-broker:1883
+      TZ: Asia/Shanghai
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    volumes:
+      - ./backend/config:/app/config:ro
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      mqtt-broker:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - watermill-net
+
+  sensor-simulator:
+    build:
+      context: ./simulator
+      dockerfile: Dockerfile
+    container_name: watermill-simulator
+    restart: unless-stopped
+    environment:
+      API_BASE_URL: http://rust-backend:8080
+      MQTT_BROKER: mqtt://mqtt-broker:1883
+      DEVICE_ID: ${SIMULATOR_DEVICE_ID:-mill-001}
+      WHEEL_SPEED_RPM: ${SIMULATOR_SPEED:-25}
+      GRAIN_TYPE: ${SIMULATOR_GRAIN:-rice}
+      MOISTURE_CONTENT: ${SIMULATOR_MOISTURE:-0.12}
+      SEND_INTERVAL_MS: ${SIMULATOR_INTERVAL:-1000}
+      TZ: Asia/Shanghai
+    depends_on:
+      rust-backend:
+        condition: service_healthy
+      mqtt-broker:
+        condition: service_healthy
+    networks:
+      - watermill-net
+    profiles:
+      - simulator
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: watermill-frontend
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      - "8000:80"
+    depends_on:
+      - rust-backend
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      - watermill-net
+
+  prometheus:
+    image: prom/prometheus:v2.51-alpine
+    container_name: watermill-prometheus
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+      - '--web.enable-lifecycle'
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - rust-backend
+    networks:
+      - watermill-net
+    profiles:
+      - monitoring
+
+  grafana:
+    image: grafana/grafana:10.4-alpine
+    container_name: watermill-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin123}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      TZ: Asia/Shanghai
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./docker/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./docker/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - clickhouse
+    networks:
+      - watermill-net
+    profiles:
+      - monitoring
+
+volumes:
+  clickhouse_data:
+    driver: local
+  emqx_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+
+networks:
+  watermill-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16

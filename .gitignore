@@ -1,0 +1,82 @@
+### Rust ###
+target/
+*.rs.bk
+Cargo.lock.bak
+*.pdb
+
+### Python ###
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+pip-wheel-metadata/
+
+### Virtual Environment ###
+venv/
+env/
+ENV/
+.venv/
+
+### Node / Frontend ###
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+### IDE / Editor ###
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+### Docker ###
+.dockerignore
+
+### Environment ###
+.env
+.env.local
+.env.*.local
+
+### Logs ###
+*.log
+logs/
+
+### ClickHouse ###
+clickhouse/data/
+clickhouse/logs/
+
+### Prometheus ###
+docker/prometheus/data/
+
+### Grafana ###
+docker/grafana/data/
+
+### OS ###
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+### Temporary ###
+*.tmp
+*.temp
+*.bak
+*.backup

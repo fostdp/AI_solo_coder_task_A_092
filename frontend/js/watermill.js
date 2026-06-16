@@ -405,21 +405,34 @@ class WatermillSimulator {
         const gravity = 9.81;
         const mass = this.pestleMass;
 
+        const bufferSpringStiffness = 8000.0;
+        const bufferSpringPreload = 0.02;
+        const bufferSpringMaxCompression = 0.05;
+        const damping = 0.98;
+
         const camDisplacement = this.calculateCamDisplacement(this.camAngle);
+        const springEngageThreshold = baseHeight + maxLift - bufferSpringPreload;
+
+        let springForce = 0.0;
+        if (this.pestlePosition > springEngageThreshold) {
+            let compression = this.pestlePosition - springEngageThreshold;
+            compression = Math.min(compression, bufferSpringMaxCompression);
+            springForce = -bufferSpringStiffness * compression * (1.0 + compression * 10.0) / mass;
+        }
 
         const targetHeight = baseHeight + camDisplacement * 2;
 
         const acceleration = (targetHeight - this.pestlePosition - this.pestleVelocity * 0.1) * 50;
         const gravityEffect = -gravity * 0.1;
 
-        this.pestleVelocity += (acceleration + gravityEffect) * deltaTime;
-        this.pestleVelocity *= 0.98;
+        this.pestleVelocity += (acceleration + gravityEffect + springForce) * deltaTime;
+        this.pestleVelocity *= damping;
 
         const oldPosition = this.pestlePosition;
         this.pestlePosition += this.pestleVelocity * deltaTime;
 
         const minPosition = baseHeight - 0.05;
-        const maxPosition = baseHeight + maxLift;
+        const maxPosition = baseHeight + maxLift + bufferSpringMaxCompression;
 
         let wasPounding = false;
 
@@ -439,7 +452,7 @@ class WatermillSimulator {
 
         if (this.pestlePosition >= maxPosition && this.pestleVelocity > 0) {
             this.pestlePosition = maxPosition;
-            this.pestleVelocity = -this.pestleVelocity * 0.5;
+            this.pestleVelocity = -this.pestleVelocity * 0.3;
         }
 
         if (this.pestleGroup) {

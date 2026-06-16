@@ -18,6 +18,7 @@ impl CrushingAnalyzer {
         let particle_distribution = ParticleSizeDistribution::new(
             params.grain_initial_size,
             params.grain_hardness,
+            params.moisture_content,
         );
 
         Self {
@@ -38,6 +39,7 @@ impl CrushingAnalyzer {
         self.particle_distribution = ParticleSizeDistribution::new(
             params.grain_initial_size,
             params.grain_hardness,
+            params.moisture_content,
         );
     }
 
@@ -273,6 +275,7 @@ impl CrushingAnalyzer {
         self.particle_distribution = ParticleSizeDistribution::new(
             self.params.grain_initial_size,
             self.params.grain_hardness,
+            self.params.moisture_content,
         );
         self.cumulative_energy = 0.0;
         self.impact_count = 0;
@@ -322,6 +325,7 @@ pub struct OptimalConditions {
 struct ParticleSizeDistribution {
     initial_size: f64,
     hardness: f64,
+    moisture_content: f64,
     particles: Vec<Particle>,
     total_initial_mass: f64,
 }
@@ -334,7 +338,7 @@ struct Particle {
 }
 
 impl ParticleSizeDistribution {
-    fn new(initial_size: f64, hardness: f64) -> Self {
+    fn new(initial_size: f64, hardness: f64, moisture_content: f64) -> Self {
         let mut rng = rand::thread_rng();
         let normal = Normal::new(initial_size, initial_size * 0.2).unwrap();
 
@@ -356,8 +360,22 @@ impl ParticleSizeDistribution {
         Self {
             initial_size,
             hardness,
+            moisture_content,
             particles,
             total_initial_mass: total_mass,
+        }
+    }
+
+    fn calculate_moisture_correction(&self) -> f64 {
+        let mc = self.moisture_content;
+        let optimal_mc = 0.12;
+        if mc <= optimal_mc {
+            1.0
+        } else {
+            let excess_moisture = mc - optimal_mc;
+            let correction_factor = (-excess_moisture * 8.0).exp();
+            let plasticizing_effect = 1.0 - excess_moisture * 2.5;
+            correction_factor.max(0.1) * plasticizing_effect.max(0.1)
         }
     }
 
@@ -367,15 +385,18 @@ impl ParticleSizeDistribution {
         let mut survived = Vec::new();
         let mut broken_count = 0;
 
+        let moisture_correction = self.calculate_moisture_correction();
         let stress = impact_energy / (pestle_mass * 0.01).max(0.001);
         let weibull = Weibull::new(self.hardness * 500.0, 2.0).unwrap();
 
         for particle in &self.particles {
-            let breakage_prob = weibull.cdf(&stress) * (particle.size / self.initial_size);
+            let breakage_prob = weibull.cdf(&stress) 
+                * (particle.size / self.initial_size) 
+                * moisture_correction;
 
             if rng.gen_bool(breakage_prob.min(1.0).max(0.0)) {
                 broken_count += 1;
-                let fragments = self.break_particle(particle, impact_energy);
+                let fragments = self.break_particle(particle, impact_energy, moisture_correction);
                 new_particles.extend(fragments);
             } else {
                 survived.push(particle.clone());
@@ -391,12 +412,13 @@ impl ParticleSizeDistribution {
         }
     }
 
-    fn break_particle(&self, particle: &Particle, _impact_energy: f64) -> Vec<Particle> {
+    fn break_particle(&self, particle: &Particle, _impact_energy: f64, moisture_correction: f64) -> Vec<Particle> {
         let mut rng = rand::thread_rng();
-        let num_fragments = 3 + rng.gen_range(0..3);
+        let base_fragments = 3 + rng.gen_range(0..3);
+        let num_fragments = (base_fragments as f64 * moisture_correction.sqrt()).max(2.0) as usize;
         let mut fragments = Vec::with_capacity(num_fragments);
 
-        let size_scale = 0.4 + rng.gen_range(0.0..0.3);
+        let size_scale = (0.4 + rng.gen_range(0.0..0.3)) * moisture_correction.sqrt().max(0.5);
         let fragment_size = particle.size * size_scale;
 
         let normal = Normal::new(fragment_size, fragment_size * 0.3).unwrap();

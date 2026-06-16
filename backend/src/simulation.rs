@@ -100,7 +100,17 @@ impl DynamicsSimulator {
         let mass = self.params.pestle_mass;
         let length = self.params.pestle_length;
 
-        let spring_force = 0.0;
+        let max_lift = cam_displacement.max(self.params.cam_eccentricity * 2.0);
+        let spring_engage_threshold = max_lift - self.params.buffer_spring_preload;
+
+        let spring_force = if self.state.pestle_position > spring_engage_threshold {
+            let compression = self.state.pestle_position - spring_engage_threshold;
+            let compression = compression.min(self.params.buffer_spring_max_compression);
+            -self.params.buffer_spring_stiffness * compression * (1.0 + compression * 10.0)
+        } else {
+            0.0
+        };
+
         let damping_force = -DAMPING_COEFFICIENT * prev_velocity;
         let gravity_force = -mass * GRAVITY;
 
@@ -117,9 +127,8 @@ impl DynamicsSimulator {
         let mut new_velocity = prev_velocity + acceleration * dt;
         let mut new_position = self.state.pestle_position + prev_velocity * dt + 0.5 * acceleration * dt * dt;
 
-        let max_lift = cam_displacement.max(self.params.cam_eccentricity * 2.0);
         let min_position = 0.0;
-        let max_position = max_lift;
+        let max_position = max_lift + self.params.buffer_spring_max_compression;
 
         let mut was_pounding = false;
 
@@ -131,7 +140,7 @@ impl DynamicsSimulator {
 
         if new_position >= max_position && new_velocity > 0.0 {
             new_position = max_position;
-            new_velocity = -new_velocity * 0.5;
+            new_velocity = -new_velocity * 0.3;
         }
 
         (new_position, new_velocity, was_pounding)

@@ -21,6 +21,7 @@ class SensorReading:
     grain_particle_size: float
     temperature: float
     vibration: float
+    moisture_content: float
 
 
 class WatermillSensorSimulator:
@@ -33,6 +34,7 @@ class WatermillSensorSimulator:
         cam_eccentricity: float = 0.15,
         initial_particle_size: float = 5.0,
         grain_hardness: float = 0.8,
+        moisture_content: float = 0.12,
     ):
         self.device_id = device_id
         self.base_speed = base_speed
@@ -41,6 +43,7 @@ class WatermillSensorSimulator:
         self.cam_eccentricity = cam_eccentricity
         self.initial_particle_size = initial_particle_size
         self.grain_hardness = grain_hardness
+        self.moisture_content = moisture_content
 
         self.time = 0.0
         self.cam_angle = 0.0
@@ -54,6 +57,10 @@ class WatermillSensorSimulator:
         self.gravity = 9.81
         self.restitution = 0.3
         self.damping = 0.98
+
+        self.buffer_spring_stiffness = 8000.0
+        self.buffer_spring_preload = 0.02
+        self.buffer_spring_max_compression = 0.05
 
         self.speed_variation = 0.0
         self.jammed = False
@@ -107,8 +114,14 @@ class WatermillSensorSimulator:
         cam_displacement = self._calculate_cam_displacement(self.cam_angle)
 
         max_lift = max(self.cam_eccentricity * 2.0, cam_displacement)
+        spring_engage_threshold = max_lift - self.buffer_spring_preload
 
         spring_force = 0.0
+        if self.pestle_position > spring_engage_threshold:
+            compression = self.pestle_position - spring_engage_threshold
+            compression = min(compression, self.buffer_spring_max_compression)
+            spring_force = -self.buffer_spring_stiffness * compression * (1.0 + compression * 10.0)
+
         damping_force = -self.damping * self.pestle_velocity
         gravity_force = -self.pestle_mass * self.gravity
 
@@ -125,7 +138,7 @@ class WatermillSensorSimulator:
         )
 
         min_position = 0.0
-        max_position = max_lift
+        max_position = max_lift + self.buffer_spring_max_compression
 
         if new_position <= min_position and new_velocity < 0:
             new_position = min_position
@@ -139,17 +152,20 @@ class WatermillSensorSimulator:
 
         if new_position >= max_position and new_velocity > 0:
             new_position = max_position
-            new_velocity = -new_velocity * 0.5
+            new_velocity = -new_velocity * 0.3
 
         self.pestle_position = new_position
         self.pestle_velocity = new_velocity
 
     def _process_impact(self, impact_energy: float):
+        moisture_correction = self._calculate_moisture_correction()
+
         breakage_probability = min(
             1.0,
             (impact_energy / (self.pestle_mass * 100))
             * (1.0 - self.grain_hardness * 0.5)
-            * 0.3,
+            * 0.3
+            * moisture_correction,
         )
 
         if random.random() < breakage_probability:
@@ -157,11 +173,23 @@ class WatermillSensorSimulator:
                 self.current_particle_size
                 * breakage_probability
                 * (0.02 + random.random() * 0.03)
+                * moisture_correction
             )
             self.current_particle_size = max(0.1, self.current_particle_size - size_reduction)
 
         self.temperature += impact_energy * 0.001
         self.vibration = min(5.0, self.vibration + impact_energy * 0.01)
+
+    def _calculate_moisture_correction(self) -> float:
+        mc = self.moisture_content
+        optimal_mc = 0.12
+        if mc <= optimal_mc:
+            return 1.0
+        else:
+            excess_moisture = mc - optimal_mc
+            correction_factor = math.exp(-excess_moisture * 8.0)
+            plasticizing_effect = 1.0 - excess_moisture * 2.5
+            return max(0.1, correction_factor * plasticizing_effect)
 
     def _update_temperature(self, dt: float):
         ambient_temp = 25.0
@@ -195,6 +223,7 @@ class WatermillSensorSimulator:
             grain_particle_size=round(max(0.1, self.current_particle_size + noise_size), 3),
             temperature=round(self.temperature + random.gauss(0, 0.2), 1),
             vibration=round(max(0, self.vibration + random.gauss(0, 0.1)), 3),
+            moisture_content=round(self.moisture_content, 3),
         )
 
     def _calculate_pounding_force(self) -> float:
@@ -217,6 +246,9 @@ class WatermillSensorSimulator:
     def set_pestle_mass(self, mass: float):
         self.pestle_mass = mass
 
+    def set_moisture_content(self, moisture: float):
+        self.moisture_content = max(0.05, min(0.4, moisture))
+
     def set_jammed(self, jammed: bool, duration: float = 5.0):
         self.jammed = jammed
         self.jam_timer = duration if jammed else 0.0
@@ -230,6 +262,7 @@ class WatermillSensorSimulator:
         self.cumulative_impacts = 0
         self.temperature = 25.0
         self.vibration = 0.5
+        self.moisture_content = 0.12
         self.jammed = False
         self.jam_timer = 0.0
         print(f"[{self.device_id}] Simulator reset")
@@ -412,6 +445,7 @@ def generate_historical_data(
 
 
 def main():
+    global API_BASE_URL
     parser = argparse.ArgumentParser(description="水碓传感器模拟器")
     parser.add_argument(
         "--device",
@@ -474,7 +508,6 @@ def main():
     )
 
     args = parser.parse_args()
-    global API_BASE_URL
     API_BASE_URL = args.api_url
 
     if args.historical:

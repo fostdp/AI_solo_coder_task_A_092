@@ -12,6 +12,7 @@ pub struct SensorReading {
     pub grain_particle_size: f64,
     pub temperature: f64,
     pub vibration: f64,
+    pub moisture_content: f64,
 }
 
 impl SensorReading {
@@ -25,6 +26,7 @@ impl SensorReading {
             grain_particle_size: 5.0,
             temperature: 25.0,
             vibration: 0.0,
+            moisture_content: 0.12,
         }
     }
 }
@@ -38,6 +40,10 @@ pub struct SimulationParams {
     pub pestle_length: f64,
     pub grain_initial_size: f64,
     pub grain_hardness: f64,
+    pub moisture_content: f64,
+    pub buffer_spring_stiffness: f64,
+    pub buffer_spring_preload: f64,
+    pub buffer_spring_max_compression: f64,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -51,6 +57,10 @@ impl Default for SimulationParams {
             pestle_length: 1.2,
             grain_initial_size: 5.0,
             grain_hardness: 0.8,
+            moisture_content: 0.12,
+            buffer_spring_stiffness: 8000.0,
+            buffer_spring_preload: 0.02,
+            buffer_spring_max_compression: 0.05,
             updated_at: Utc::now(),
         }
     }

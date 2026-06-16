@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>古代水碓舂捣动力学仿真与粉碎效率分析系统</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <h1>古代水碓舂捣动力学仿真与粉碎效率分析系统</h1>
+            <p class="subtitle">汉代水碓复原研究 - 农业史研究平台</p>
+        </header>
+
+        <div class="main-content">
+            <aside class="sidebar">
+                <div class="panel">
+                    <h3>设备选择</h3>
+                    <select id="deviceSelect" class="form-control">
+                        <option value="mill-001">水碓一号 (mill-001)</option>
+                        <option value="mill-002">水碓二号 (mill-002)</option>
+                    </select>
+                </div>
+
+                <div class="panel">
+                    <h3>仿真参数</h3>
+                    <div class="form-group">
+                        <label>水轮转速 (RPM)</label>
+                        <input type="range" id="speedSlider" min="5" max="60" value="25" class="slider">
+                        <span id="speedValue" class="slider-value">25 RPM</span>
+                    </div>
+                    <div class="form-group">
+                        <label>碓头质量 (kg)</label>
+                        <input type="range" id="massSlider" min="10" max="50" value="25" class="slider">
+                        <span id="massValue" class="slider-value">25 kg</span>
+                    </div>
+                    <div class="form-group">
+                        <label>谷物硬度</label>
+                        <input type="range" id="hardnessSlider" min="0.3" max="1.0" step="0.05" value="0.8" class="slider">
+                        <span id="hardnessValue" class="slider-value">0.80</span>
+                    </div>
+                    <button id="applyParamsBtn" class="btn btn-primary">应用参数</button>
+                    <button id="resetSimBtn" class="btn btn-secondary">重置仿真</button>
+                </div>
+
+                <div class="panel">
+                    <h3>实时数据</h3>
+                    <div class="data-grid">
+                        <div class="data-item">
+                            <span class="data-label">水轮转速</span>
+                            <span class="data-value" id="speedDisplay">0</span>
+                            <span class="data-unit">RPM</span>
+                        </div>
+                        <div class="data-item">
+                            <span class="data-label">碓头位移</span>
+                            <span class="data-value" id="displacementDisplay">0</span>
+                            <span class="data-unit">m</span>
+                        </div>
+                        <div class="data-item">
+                            <span class="data-label">舂捣力度</span>
+                            <span class="data-value" id="forceDisplay">0</span>
+                            <span class="data-unit">N</span>
+                        </div>
+                        <div class="data-item">
+                            <span class="data-label">谷物粒度</span>
+                            <span class="data-value" id="particleDisplay">5.0</span>
+                            <span class="data-unit">mm</span>
+                        </div>
+                        <div class="data-item">
+                            <span class="data-label">粉碎效率</span>
+                            <span class="data-value" id="efficiencyDisplay">0</span>
+                            <span class="data-unit">%</span>
+                        </div>
+                        <div class="data-item">
+                            <span class="data-label">累计冲击</span>
+                            <span class="data-value" id="impactsDisplay">0</span>
+                            <span class="data-unit">次</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <h3>告警信息</h3>
+                    <div id="alertList" class="alert-list">
+                        <p class="no-alerts">暂无告警</p>
+                    </div>
+                </div>
+            </aside>
+
+            <main class="content">
+                <div class="viewer-container">
+                    <canvas id="viewerCanvas"></canvas>
+                    <div class="viewer-overlay">
+                        <div class="viewer-title">水碓三维仿真</div>
+                        <div class="viewer-controls">
+                            <button id="playPauseBtn" class="btn-icon" title="播放/暂停">
+                                <span id="playIcon">⏸</span>
+                            </button>
+                            <button id="resetViewBtn" class="btn-icon" title="重置视角">
+                                <span>⟲</span>
+                            </button>
+                            <button id="toggleParticlesBtn" class="btn-icon active" title="粒子效果">
+                                <span>✦</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="charts-container">
+                    <div class="chart-panel">
+                        <h3>水轮转速与舂捣力度</h3>
+                        <canvas id="forceChart"></canvas>
+                    </div>
+                    <div class="chart-panel">
+                        <h3>谷物粒度变化曲线</h3>
+                        <canvas id="particleChart"></canvas>
+                    </div>
+                    <div class="chart-panel">
+                        <h3>粉碎效率分析</h3>
+                        <canvas id="efficiencyChart"></canvas>
+                    </div>
+                    <div class="chart-panel">
+                        <h3>效率热力图</h3>
+                        <div id="heatmapContainer" class="heatmap-container">
+                            <canvas id="heatmapCanvas"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </main>
+        </div>
+
+        <footer class="footer">
+            <p>农业史研究团队 | 汉代水碓复原研究项目</p>
+        </footer>
+    </div>
+
+    <script src="js/watermill.js"></script>
+    <script src="js/particles.js"></script>
+    <script src="js/charts.js"></script>
+    <script src="js/main.js"></script>
+</body>
+</html>
